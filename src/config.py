@@ -84,6 +84,15 @@ NUMERIC_FEATURES = [
 DERIVED_CATEGORICAL_FEATURES = ["argument_month", "caseSourceCircuit", "caseOriginCircuit"]
 # all three come from add_features() in features.py
 DERIVED_NUMERIC_FEATURES = ["petitioner_is_us", "respondent_is_us", "was_reargued"]
+# rolling petitioner win rates from add_history_features() in history.py.
+# Kept out of FEATURE_COLUMNS on purpose so runs can be compared with and without them:
+# add them with FEATURE_COLUMNS + HISTORY_FEATURES and make_*_preprocessor(extra_numeric=HISTORY_FEATURES).
+HISTORY_FEATURES = [
+    "hist_court_win_rate",
+    "hist_circuit_win_rate",
+    "hist_issue_area_win_rate",
+    "hist_petitioner_win_rate",
+]
 RAW_KEEP_COLUMNS = (CATEGORICAL_FEATURES + NUMERIC_FEATURES)
 DROP_COLUMNS = (ID_COLUMNS + POST_DECISION_COLUMNS + OTHER_DROP_COLUMNS + CONVERT_COLUMNS)
 FEATURE_COLUMNS = (RAW_KEEP_COLUMNS + DERIVED_CATEGORICAL_FEATURES + DERIVED_NUMERIC_FEATURES)
