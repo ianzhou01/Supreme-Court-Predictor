@@ -3,7 +3,10 @@
 import unittest
 
 import pandas as pd
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import roc_auc_score
+from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeClassifier
 
 from src import config
@@ -15,6 +18,7 @@ from src.feature_selection import (
     sequential_wrapper_selection,
     validate_feature_groups,
 )
+from src.preprocess import make_ordinal_preprocessor
 
 
 class FeatureGroupTests(unittest.TestCase):
@@ -95,6 +99,34 @@ class WrapperSelectionTests(unittest.TestCase):
             score_method="predict_proba",
         )
         self.assertEqual(result.history["n_groups"].tolist(), [17, 16])
+
+    def test_wrapper_score_matches_final_tree_pipeline_column_order(self) -> None:
+        model = RandomForestClassifier(
+            n_estimators=20,
+            max_depth=3,
+            max_features=0.2,
+            random_state=42,
+        )
+        result = sequential_wrapper_selection(
+            model,
+            self.X_train,
+            self.y_train,
+            self.X_val,
+            self.y_val,
+            direction="backward",
+            min_groups=17,
+            preprocessor_factory=make_selected_ordinal_preprocessor,
+            score_method="predict_proba",
+        )
+        pipeline = Pipeline(
+            [("prep", make_ordinal_preprocessor()), ("model", model)]
+        )
+        pipeline.fit(self.X_train, self.y_train)
+        final_score = roc_auc_score(
+            self.y_val,
+            pipeline.predict_proba(self.X_val)[:, 1],
+        )
+        self.assertAlmostEqual(result.best_score, final_score)
 
     def test_invalid_direction_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "direction"):
