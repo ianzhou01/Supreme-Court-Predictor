@@ -24,6 +24,9 @@ Writes notebooks/yuwei/depth_width_sweep.csv. Nothing in src/ and no results/ ro
 
     python notebooks/yuwei/run_depth_width_sweep.py            # full sweep, 65 fits
     python notebooks/yuwei/run_depth_width_sweep.py --smoke    # 2 settings x 1 seed, to check it runs
+
+A --smoke run writes depth_width_sweep_smoke.csv, so checking that the script runs can
+never overwrite the real sweep results.
 """
 
 import argparse
@@ -34,7 +37,8 @@ from pathlib import Path
 
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
 
-REPO_ROOT = next(p for p in [Path.cwd(), *Path.cwd().parents] if (p / "src").is_dir())
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = next(p for p in [SCRIPT_DIR, *SCRIPT_DIR.parents] if (p / "src").is_dir())
 sys.path.insert(0, str(REPO_ROOT))
 
 import keras
@@ -50,7 +54,8 @@ from src.preprocess import make_onehot_preprocessor
 from src.split import split_by_term
 
 DATA_PATH = REPO_ROOT / "data" / "SCDB_2026_01_caseCentered_Citation.csv"
-OUT_PATH = Path(__file__).resolve().parent / "depth_width_sweep.csv"
+OUT_PATH = SCRIPT_DIR / "depth_width_sweep.csv"
+SMOKE_OUT_PATH = SCRIPT_DIR / "depth_width_sweep_smoke.csv"
 
 # the notebook's winning setting, held fixed so width and depth are what move
 DROPOUT = 0.3
@@ -119,8 +124,10 @@ def main():
 
     grid = build_grid()
     seeds = SEEDS
+    out_path = OUT_PATH
     if args.smoke:
         grid, seeds = [((64,), DROPOUT), ((64, 64), DROPOUT)], SEEDS[:1]
+        out_path = SMOKE_OUT_PATH  # never overwrite the real sweep with a 2-row check
     print(f"{len(grid)} settings x {len(seeds)} seeds = {len(grid) * len(seeds)} fits\n")
 
     rows = []
@@ -164,8 +171,8 @@ def main():
               f"({done[0]['params']:,} params)\n", flush=True)
 
     frame = pd.DataFrame(rows)
-    frame.to_csv(OUT_PATH, index=False)
-    print(f"{len(frame)} fits in {(time.time() - started) / 60:.1f} min -> {OUT_PATH}")
+    frame.to_csv(out_path, index=False)
+    print(f"{len(frame)} fits in {(time.time() - started) / 60:.1f} min -> {out_path}")
 
     summary = (frame.groupby(["hidden", "n_layers", "dropout", "params"])
                     .agg(val_mean=("val_roc_auc", "mean"),
