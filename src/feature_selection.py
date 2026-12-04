@@ -86,13 +86,14 @@ def columns_for_groups(
 
 
 def _selected_feature_types(columns: Sequence[str]) -> tuple[list[str], list[str]]:
-    categorical_pool = set(
+    categorical_pool = list(
         config.CATEGORICAL_FEATURES + config.DERIVED_CATEGORICAL_FEATURES
     )
-    numeric_pool = set(config.NUMERIC_FEATURES + config.DERIVED_NUMERIC_FEATURES)
-    categorical = [column for column in columns if column in categorical_pool]
-    numeric = [column for column in columns if column in numeric_pool]
-    unknown = sorted(set(columns) - categorical_pool - numeric_pool)
+    numeric_pool = list(config.NUMERIC_FEATURES + config.DERIVED_NUMERIC_FEATURES)
+    selected = set(columns)
+    categorical = [column for column in categorical_pool if column in selected]
+    numeric = [column for column in numeric_pool if column in selected]
+    unknown = sorted(selected - set(categorical_pool) - set(numeric_pool))
     if unknown:
         raise KeyError(f"Columns are not configured as categorical or numeric: {unknown}")
     if not categorical and not numeric:
@@ -165,6 +166,7 @@ class ModelSpec:
     preprocessor_factory: PreprocessorFactory
     score_method: ScoreMethod = "auto"
     log_params: Mapping[str, object] | None = None
+    prediction_threshold: float | None = None
 
 
 def make_selected_pipeline(
@@ -179,13 +181,13 @@ def make_selected_pipeline(
     )
 
 
-def _prepare_group_matrices(
+def _prepare_column_matrices(
     X_train: pd.DataFrame,
     X_val: pd.DataFrame,
     feature_groups: Mapping[str, Sequence[str]],
     preprocessor_factory: PreprocessorFactory,
 ) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
-    """Fit each independent feature-group transform once for a fast wrapper search."""
+    """Fit each column transform once while preserving final-pipeline column order."""
     required = set(columns_for_groups(tuple(feature_groups), feature_groups))
     missing_train = sorted(required - set(X_train.columns))
     missing_val = sorted(required - set(X_val.columns))
@@ -196,10 +198,10 @@ def _prepare_group_matrices(
 
     train_matrices: dict[str, np.ndarray] = {}
     val_matrices: dict[str, np.ndarray] = {}
-    for group, columns in feature_groups.items():
-        preprocessor = preprocessor_factory(columns)
-        train_matrices[group] = np.asarray(preprocessor.fit_transform(X_train))
-        val_matrices[group] = np.asarray(preprocessor.transform(X_val))
+    for column in columns_for_groups(tuple(feature_groups), feature_groups):
+        preprocessor = preprocessor_factory([column])
+        train_matrices[column] = np.asarray(preprocessor.fit_transform(X_train))
+        val_matrices[column] = np.asarray(preprocessor.transform(X_val))
     return train_matrices, val_matrices
 
 
@@ -252,7 +254,7 @@ def sequential_wrapper_selection(
     if not 1 <= min_groups <= max_groups <= len(ordered_groups):
         raise ValueError("Require 1 <= min_groups <= max_groups <= number of groups")
 
-    train_matrices, val_matrices = _prepare_group_matrices(
+    train_matrices, val_matrices = _prepare_column_matrices(
         X_train, X_val, feature_groups, preprocessor_factory
     )
     score_cache: dict[tuple[str, ...], float] = {}
@@ -260,8 +262,15 @@ def sequential_wrapper_selection(
     def score(groups: Sequence[str]) -> float:
         key = tuple(group for group in ordered_groups if group in groups)
         if key not in score_cache:
-            train_array = np.hstack([train_matrices[group] for group in key])
-            val_array = np.hstack([val_matrices[group] for group in key])
+            selected_columns = columns_for_groups(key, feature_groups)
+            categorical, numeric = _selected_feature_types(selected_columns)
+            transformed_order = categorical + numeric
+            train_array = np.hstack(
+                [train_matrices[column] for column in transformed_order]
+            )
+            val_array = np.hstack(
+                [val_matrices[column] for column in transformed_order]
+            )
             fitted = clone(model).fit(train_array, y_train)
             score_cache[key] = float(
                 roc_auc_score(y_val, model_scores(fitted, val_array, score_method))

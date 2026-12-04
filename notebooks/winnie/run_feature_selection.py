@@ -1,12 +1,14 @@
-"""Run grouped forward/backward selection for the existing LR and linear SVM."""
+"""Run grouped wrapper selection for the project's frozen tuned models."""
 
 import argparse
 import sys
 from pathlib import Path
 
 import pandas as pd
+from sklearn.ensemble import BaggingClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import LinearSVC
+from sklearn.tree import DecisionTreeClassifier
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -17,6 +19,7 @@ from src.data import add_circuit_features, handle_missing, load_data  # noqa: E4
 from src.evaluate import evaluate  # noqa: E402
 from src.feature_selection import (  # noqa: E402
     ModelSpec,
+    make_selected_ordinal_preprocessor,
     make_selected_pipeline,
     make_selected_onehot_preprocessor,
     model_scores,
@@ -54,6 +57,41 @@ MODEL_SPECS = {
         score_method="decision_function",
         log_params={"C": 0.00003, "class_weight": "balanced"},
     ),
+    "random_forest": ModelSpec(
+        name="random forest",
+        estimator=RandomForestClassifier(
+            n_estimators=100,
+            max_depth=7,
+            max_features=0.2,
+            n_jobs=-1,
+            random_state=config.RANDOM_STATE,
+        ),
+        preprocessor_factory=make_selected_ordinal_preprocessor,
+        score_method="predict_proba",
+        log_params={"n_estimators": 100, "max_depth": 7, "max_features": 0.2},
+        prediction_threshold=0.628,
+    ),
+    "bagging": ModelSpec(
+        name="bagged decision trees",
+        estimator=BaggingClassifier(
+            estimator=DecisionTreeClassifier(
+                max_depth=7,
+                random_state=config.RANDOM_STATE,
+            ),
+            n_estimators=50,
+            max_features=0.35,
+            n_jobs=-1,
+            random_state=config.RANDOM_STATE,
+        ),
+        preprocessor_factory=make_selected_ordinal_preprocessor,
+        score_method="predict_proba",
+        log_params={
+            "n_estimators": 50,
+            "estimator__max_depth": 7,
+            "max_features": 0.35,
+        },
+        prediction_threshold=0.628,
+    ),
 }
 
 
@@ -86,6 +124,17 @@ def load_splits():
         handle_missing(X_test),
         y_test,
     )
+
+
+def remove_previous_result(model_name: str) -> None:
+    """Make notebook reruns replace this model's wrapper row instead of duplicating it."""
+    path = REPO_ROOT / "results" / "winnie.csv"
+    if not path.exists():
+        return
+    results = pd.read_csv(path)
+    label = f"{MODEL_SPECS[model_name].name} wrapper"
+    keep = ~((results["owner"] == "winnie") & (results["model"] == label))
+    results.loc[keep].to_csv(path, index=False)
 
 
 def main() -> None:
@@ -123,12 +172,15 @@ def main() -> None:
                 spec.preprocessor_factory,
             )
             selected_pipeline.fit(X_train, y_train)
-            y_pred = selected_pipeline.predict(X_val)
             y_score = model_scores(
                 selected_pipeline.named_steps["model"],
                 selected_pipeline.named_steps["prep"].transform(X_val),
                 spec.score_method,
             )
+            if spec.prediction_threshold is None:
+                y_pred = selected_pipeline.predict(X_val)
+            else:
+                y_pred = (y_score >= spec.prediction_threshold).astype(int)
             direction_runs.append((result, direction, y_pred, y_score))
             print(
                 f"best: {result.best_score:.4f} with {len(result.best_groups)} groups\n"
@@ -140,11 +192,17 @@ def main() -> None:
             direction_runs,
             key=lambda run: (run[0].best_score, -len(run[0].best_groups)),
         )
+        remove_previous_result(model_name)
         logged_rows.append(
             evaluate(
                 f"{spec.name} wrapper",
                 {
                     **dict(spec.log_params or {}),
+                    **(
+                        {"cutoff": spec.prediction_threshold}
+                        if spec.prediction_threshold is not None
+                        else {}
+                    ),
                     "direction": best_direction,
                     "feature_groups": list(best_result.best_groups),
                     "n_groups": len(best_result.best_groups),
@@ -158,6 +216,10 @@ def main() -> None:
         )
 
     output = pd.concat(rows, ignore_index=True)
+    if args.output.exists():
+        previous = pd.read_csv(args.output)
+        previous = previous[~previous["model"].isin(args.models)]
+        output = pd.concat([previous, output], ignore_index=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     output.to_csv(args.output, index=False)
     print(f"\nwrote {len(output)} path rows to {args.output}")
