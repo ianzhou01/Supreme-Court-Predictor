@@ -2,8 +2,8 @@
 
 Answers two questions the grid in yuwei_keras.ipynb could not:
 
-1. Was 64 units a good width? That grid only ever tried 64 and 128, so "64 was best"
-   was never actually shown. Here one hidden layer is swept over 8..256.
+1. Was 64 units a good width? That grid only ever tried 64 and 128.
+   Here one hidden layer is swept over 8..256.
 2. Does depth hurt, or was it the width? The notebook compared (64,) against (128, 64),
    which changes depth AND first-layer width at once. Here depth is climbed at a fixed
    width -- (64,), (64, 64), (64, 64, 64), (64, 64, 64, 64) -- so depth is the only
@@ -16,7 +16,7 @@ so it could not tell a real gap from an initialisation fluke.
 Everything else matches the notebook exactly: same preprocessor, same term split, same
 early stopping on validation AUC with best-epoch restore, dropout 0.3 / lr 3e-4 / no L2
 (the notebook's winning setting) held fixed. The 3- and 4-layer nets are also refit at
-dropout 0.1, so "the deep nets were over-regularised" can be ruled out rather than argued.
+dropout 0.1.
 
 The test terms (2021-2025) are never loaded into a variable or scored.
 
@@ -63,10 +63,10 @@ LEARNING_RATE = 3e-4
 L2 = 0.0
 SEEDS = [42, 43, 44, 45, 46]
 
-WIDTHS = [8, 16, 32, 64, 128, 256]                     # stage 1: one layer, 64 bracketed both ways
-DEPTHS = [(64, 64), (64, 64, 64), (64, 64, 64, 64)]    # stage 2: depth at matched width
-FUNNELS = [(128, 64), (128, 64, 32)]                   # conventional shape, incl. the notebook's (128, 64)
-DEEP_LOW_DROPOUT = [(64, 64, 64), (64, 64, 64, 64)]    # guard: not just over-regularised
+WIDTHS = [8, 16, 32, 64, 128, 256]
+DEPTHS = [(64, 64), (64, 64, 64), (64, 64, 64, 64)]
+FUNNELS = [(128, 64), (128, 64, 32)]
+DEEP_LOW_DROPOUT = [(64, 64, 64), (64, 64, 64, 64)]
 
 
 def build_grid():
@@ -83,7 +83,7 @@ def build_grid():
 
 
 def load_split():
-    """The notebook's cell 6, verbatim: load, derive, split by term, fill missing separately."""
+    """Load, derive, split by term, fill missing separately."""
     df = load_data(DATA_PATH)
     df = add_circuit_features(add_features(df))
     X_train, y_train, X_val, y_val, _, _ = split_by_term(df, FEATURE_COLUMNS)
